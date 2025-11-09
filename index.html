@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>パズドラ風ゲーム 改良版</title>
+<style>
+body {
+    margin:0;
+    font-family:sans-serif;
+    background:#111;
+    color:#fff;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+}
+#monsterSelect, #gameBoard, #gameOver {
+    display:none;
+    margin-top:20px;
+    text-align:center;
+}
+.monster-btn {
+    margin:5px;
+    padding:10px 20px;
+    cursor:pointer;
+    border:2px solid #fff;
+    border-radius:10px;
+    transition: transform 0.2s;
+}
+.monster-btn:hover { transform:scale(1.1); }
+#enemyContainer, #playerContainer { margin-top:10px; text-align:center; }
+.hp-bar {
+    width:200px; height:20px;
+    background:#555;
+    border-radius:10px;
+    margin:5px auto;
+    position:relative;
+}
+.hp-fill { height:100%; background:#f00; border-radius:10px; transition: width 0.3s; }
+#board {
+    display:grid;
+    grid-template-columns:repeat(6,60px);
+    grid-gap:4px;
+    margin-top:20px;
+    position:relative;
+}
+.cell {
+    width:60px; height:60px;
+    display:flex; justify-content:center; align-items:center;
+    font-size:24px;
+    cursor:pointer;
+    user-select:none;
+    transition: transform 0.1s, background 0.2s;
+    box-shadow: inset 0 -4px 0 rgba(0,0,0,0.2);
+    color:#fff;
+    font-weight:bold;
+}
+.cell.recovery { background:pink; border-radius:10px; }
+.cell.fire { background:#f55; border-radius:50%; }
+.cell.water { background:#55f; border-radius:50%; }
+.cell.wood { background:#5f5; border-radius:50%; }
+.cell.light { background:#ff5; border-radius:50%; color:#000;}
+.cell.dark { background:#a5f; border-radius:50%; }
+#attackAnimation {
+    position:absolute; top:50%; left:50%;
+    transform:translate(-50%, -50%);
+    font-size:48px; color:red; display:none;
+    animation: attackAnim 0.5s forwards;
+}
+@keyframes attackAnim {
+    0% {opacity:1; transform:translate(-50%, -50%) scale(1);}
+    100% {opacity:0; transform:translate(-50%, -100%) scale(1.5);}
+}
+#dragTimerBarContainer {
+    width:200px; height:10px; background:#333;
+    border-radius:5px;
+    margin-top:10px; display:none;
+}
+#dragTimerBar {
+    width:100%; height:100%; background:#0f0;
+    border-radius:5px; transition: width 0.05s linear;
+}
+</style>
+</head>
+<body>
+<div id="monsterSelect">
+<h2>モンスターを選択</h2>
+<div>
+    <button class="monster-btn" data-name="火モンスター" data-attr="fire">火モンスター</button>
+    <button class="monster-btn" data-name="木モンスター" data-attr="wood">木モンスター</button>
+    <button class="monster-btn" data-name="水モンスター" data-attr="water">水モンスター</button>
+</div>
+</div>
+
+<div id="gameBoard">
+<div id="enemyContainer"></div>
+<div id="playerContainer">
+<h3>自分</h3>
+<div class="hp-bar"><div id="playerHP" class="hp-fill"></div></div>
+</div>
+<div id="dragTimerBarContainer"><div id="dragTimerBar"></div></div>
+<div id="board"></div>
+<div id="attackAnimation">攻撃！</div>
+</div>
+
+<div id="gameOver">
+<h2 id="gameOverText"></h2>
+<button id="restartBtn">もう一度</button>
+</div>
+
+<!-- 音 -->
+<audio id="popSound" src="https://assets.mixkit.co/sfx/download/mixkit-game-balloon-pop-3414.wav"></audio>
+<audio id="attackSound" src="https://assets.mixkit.co/sfx/download/mixkit-arcade-retro-game-explosion-4708.wav"></audio>
+<audio id="moveSound" src="https://assets.mixkit.co/sfx/download/mixkit-click-lock-1145.wav"></audio>
+
+<script>
+const monsterSelect=document.getElementById('monsterSelect');
+const gameBoard=document.getElementById('gameBoard');
+const boardDiv=document.getElementById('board');
+const enemyContainer=document.getElementById('enemyContainer');
+const playerHPbar=document.getElementById('playerHP');
+const attackAnim=document.getElementById('attackAnimation');
+const gameOverDiv=document.getElementById('gameOver');
+const gameOverText=document.getElementById('gameOverText');
+const restartBtn=document.getElementById('restartBtn');
+const popSound=document.getElementById('popSound');
+const attackSound=document.getElementById('attackSound');
+const moveSound=document.getElementById('moveSound');
+const dragTimerBarContainer=document.getElementById('dragTimerBarContainer');
+const dragTimerBar=document.getElementById('dragTimerBar');
+
+const rows=6, cols=6;
+let board=[];
+const dropTypes=[ {type:'fire', char:'🔥'}, {type:'water', char:'🌊'}, {type:'wood', char:'🌳'}, {type:'light', char:'💎'}, {type:'dark', char:'⚡'}, {type:'recovery', char:'💗'} ];
+
+let playerHP=100;
+let playerMonster={};
+let enemy={name:'敵モンスター',hp:400,attribute:'wood'};
+
+// 敵ターンカウント
+let enemyTurnCounter=3;
+let currentTurn=0;
+
+// 敵HP表示
+function initEnemy(){
+    enemy.hp=400;
+    enemyContainer.innerHTML=`
+    <h3>${enemy.name}（属性:${enemy.attribute}）</h3>
+    <div class="hp-bar"><div id="enemyHP" class="hp-fill" style="width:${enemy.hp/4}%"></div></div>
+    `;
+    updateEnemyTurnDisplay();
+}
+
+// 敵ターン表示
+function updateEnemyTurnDisplay(){
+    enemyContainer.querySelector('.turnInfo')?.remove();
+    const turnDiv=document.createElement('div');
+    turnDiv.className='turnInfo';
+    turnDiv.textContent=`敵攻撃まであと${enemyTurnCounter - currentTurn}ターン`;
+    enemyContainer.appendChild(turnDiv);
+}
+
+// ボード生成
+function initBoard(){
+    boardDiv.innerHTML='';
+    board=[];
+    for(let r=0;r<rows;r++){
+        const row=[];
+        for(let c=0;c<cols;c++){
+            const cell=document.createElement('div');
+            const d=dropTypes[Math.floor(Math.random()*dropTypes.length)];
+            cell.className='cell '+d.type;
+            cell.textContent=d.char;
+            cell.dataset.row=r;
+            cell.dataset.col=c;
+            boardDiv.appendChild(cell);
+            row.push(cell);
+        }
+        board.push(row);
+    }
+}
+
+// ドラッグ制御
+let isDragging=false, dragRow=0, dragCol=0, dragStartTime=0, dragTimeLimit=5000;
+boardDiv.addEventListener('mousedown', startDrag);
+boardDiv.addEventListener('mousemove', dragMove);
+boardDiv.addEventListener('mouseup', endDrag);
+boardDiv.addEventListener('mouseleave', endDrag);
+boardDiv.addEventListener('touchstart', startDrag);
+boardDiv.addEventListener('touchmove', dragMove);
+boardDiv.addEventListener('touchend', endDrag);
+
+function startDrag(e){
+    e.preventDefault();
+    const cell=e.target.closest('.cell'); if(!cell) return;
+    isDragging=true;
+    dragRow=parseInt(cell.dataset.row);
+    dragCol=parseInt(cell.dataset.col);
+    playMoveSound();
+    dragStartTime=Date.now();
+    dragTimerBarContainer.style.display='block';
+    updateDragTimer();
+}
+
+function dragMove(e){
+    if(!isDragging) return;
+    const boardRect=boardDiv.getBoundingClientRect();
+    let x=(e.touches? e.touches[0].clientX:e.clientX)-boardRect.left;
+    let y=(e.touches? e.touches[0].clientY:e.clientY)-boardRect.top;
+    const c=Math.floor(x/64), r=Math.floor(y/64);
+    if(r>=0 && r<rows && c>=0 && c<cols && (r!=dragRow || c!=dragCol)){
+        swapCells(dragRow,dragCol,r,c);
+        dragRow=r; dragCol=c;
+        playMoveSound();
+    }
+}
+
+function endDrag(){
+    if(isDragging){
+        isDragging=false;
+        dragTimerBarContainer.style.display='none';
+        checkMatches();
+    }
+}
+
+function updateDragTimer(){
+    if(!isDragging) return;
+    let elapsed=Date.now()-dragStartTime;
+    let remaining=Math.max(0, dragTimeLimit-elapsed);
+    dragTimerBar.style.width=(remaining/dragTimeLimit*100)+'%';
+    if(remaining<=0){ endDrag(); return; }
+    requestAnimationFrame(updateDragTimer);
+}
+
+// セル入れ替え
+function swapCells(r1,c1,r2,c2){
+    const tempType=board[r1][c1].className;
+    const tempChar=board[r1][c1].textContent;
+    board[r1][c1].className=board[r2][c2].className;
+    board[r1][c1].textContent=board[r2][c2].textContent;
+    board[r2][c2].className=tempType;
+    board[r2][c2].textContent=tempChar;
+}
+
+// 属性相性倍率
+function getDamageMultiplier(playerAttr, enemyAttr){
+    const strongAgainst={ fire:'wood', water:'fire', wood:'water', light:'dark', dark:'light' };
+    if(strongAgainst[playerAttr]===enemyAttr) return 2;
+    if(strongAgainst[enemyAttr]===playerAttr) return 0.5;
+    return 1;
+}
+
+// コンボ処理
+function checkMatches(){
+    let combos=0;
+    let toPop=[];
+    for(let r=0;r<rows;r++){
+        for(let c=0;c<cols-2;c++){
+            if(board[r][c].className===board[r][c+1].className && board[r][c].className===board[r][c+2].className){
+                combos++; toPop.push(board[r][c], board[r][c+1], board[r][c+2]);
+            }
+        }
+    }
+    for(let c=0;c<cols;c++){
+        for(let r=0;r<rows-2;r++){
+            if(board[r][c].className===board[r+1][c].className && board[r][c].className===board[r+2][c].className){
+                combos++; toPop.push(board[r][c], board[r+1][c], board[r+2][c]);
+            }
+        }
+    }
+    if(toPop.length>0){
+        toPop=[...new Set(toPop)];
+        toPop.forEach(cell=>popCell(cell));
+        attack(combos, playerMonster.attribute);
+        setTimeout(dropNewCells,300);
+    }
+}
+
+function popCell(cell){
+    cell.textContent='';
+    cell.className='cell';
+    playPopSound();
+}
+
+// 新しいブロックを落とす
+function dropNewCells(){
+    for(let c=0;c<cols;c++){
+        let empty=[];
+        for(let r=rows-1;r>=0;r--){
+            if(board[r][c].textContent===''){ empty.push(r); }
+            else if(empty.length>0){
+                const rEmpty=empty.shift();
+                board[rEmpty][c].textContent=board[r][c].textContent;
+                board[rEmpty][c].className=board[r][c].className;
+                board[r][c].textContent=''; board[r][c].className='cell';
+                empty.push(r);
+            }
+        }
+        empty.forEach(r=>{
+            const d=dropTypes[Math.floor(Math.random()*dropTypes.length)];
+            board[r][c].className='cell '+d.type;
+            board[r][c].textContent=d.char;
+        });
+    }
+    checkMatches();
+}
+
+// 攻撃処理（プレイヤー）
+function attack(combo, attr){
+    if(combo<=0) return;
+    attackAnim.textContent=`${attr.toUpperCase()} 攻撃！×${combo}コンボ`;
+    attackAnim.style.color=attrColor(attr);
+    attackAnim.style.display='block';
+    playAttackSound();
+    setTimeout(()=>{ attackAnim.style.display='none'; },500);
+
+    let multiplier=getDamageMultiplier(playerMonster.attribute, enemy.attribute);
+    let dmg=Math.floor(combo*15*multiplier);
+    enemy.hp=Math.max(0, enemy.hp-dmg);
+    document.getElementById('enemyHP').style.width=(enemy.hp/400*100)+'%';
+    if(enemy.hp<=0){ gameOver(true); return; }
+
+    currentTurn++;
+    if(currentTurn >= enemyTurnCounter){ enemyTurn(); currentTurn=0; }
+    updateEnemyTurnDisplay();
+}
+
+// 敵ターン
+function enemyTurn(){
+    let dmg=10 + Math.floor(Math.random()*15);
+    playerHP=Math.max(0, playerHP-dmg);
+    playerHPbar.style.width=playerHP+'%';
+    attackAnim.textContent=`敵攻撃！-${dmg}`;
+    attackAnim.style.color='#f0f';
+    attackAnim.style.display='block';
+    playAttackSound();
+    setTimeout(()=>{ attackAnim.style.display='none'; },500);
+    if(playerHP<=0){ gameOver(false); return; }
+}
+
+function attrColor(attr){
+    switch(attr){
+        case 'fire': return '#f55';
+        case 'water': return '#55f';
+        case 'wood': return '#5f5';
+        case 'light': return '#ff5';
+        case 'dark': return '#a5f';
+        default: return '#fff';
+    }
+}
+
+function gameOver(win){
+    gameBoard.style.display='none';
+    gameOverDiv.style.display='block';
+    gameOverText.textContent=win?'勝利！':'敗北…';
+}
+
+// 音
+function playPopSound(){ new Audio(popSound.src).play(); }
+function playAttackSound(){ new Audio(attackSound.src).play(); }
+function playMoveSound(){ new Audio(moveSound.src).play(); }
+
+// モンスター選択
+document.querySelectorAll('.monster-btn').forEach(btn=>{
+    btn.addEventListener('click',()=>{
+        playerMonster={name:btn.dataset.name, attribute:btn.dataset.attr};
+        monsterSelect.style.display='none';
+        gameBoard.style.display='block';
+        playerHP=100; playerHPbar.style.width='100%';
+        currentTurn=0;
+        initEnemy(); initBoard();
+    });
+});
+
+restartBtn.addEventListener('click',()=>{
+    gameOverDiv.style.display='none';
+    monsterSelect.style.display='block';
+});
+
+window.onload=()=>{ monsterSelect.style.display='block'; }
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
